@@ -1,0 +1,209 @@
+﻿@page "/admin/quotes"
+@using FamousQuoteQuiz.Web.Models.Admin
+@using FamousQuoteQuiz.Web.Services.Admin
+@inject IQuoteAdminService QuotesService
+
+<h3>Quote Management</h3>
+
+<div class="mb-3" style="max-width: 1100px;">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-6">
+            <label class="form-label">Search</label>
+            <input class="form-control" @bind="_query.Search" @bind:event="oninput" placeholder="Search Text or Author..." />
+        </div>
+
+        <div class="col-md-4">
+            <label class="form-label">Sort</label>
+            <select class="form-select" @bind="_sortPick">
+                <option value="Id:Asc">Id (Asc)</option>
+                <option value="Id:Desc">Id (Desc)</option>
+                <option value="Author:Asc">Author A-Z</option>
+                <option value="Author:Desc">Author Z-A</option>
+            </select>
+        </div>
+
+        <div class="col-md-2">
+            <button class="btn btn-primary w-100" @onclick="ReloadAsync">Apply</button>
+        </div>
+    </div>
+</div>
+
+<div class="mb-3" style="max-width: 1100px;">
+    <h5>@(_edit.Id is null ? "Create quote" : $"Edit quote #{_edit.Id}")</h5>
+
+    <div class="row g-2">
+        <div class="col-md-8">
+            <label class="form-label">Quote text</label>
+            <textarea class="form-control" rows="3" @bind="_edit.Text"></textarea>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">Author</label>
+            <input class="form-control" @bind="_edit.Author" />
+            <div class="d-flex gap-2 mt-2">
+                <button class="btn btn-success w-100" @onclick="SaveAsync">@(_edit.Id is null ? "Create" : "Save")</button>
+                <button class="btn btn-secondary w-100" @onclick="ClearEdit">Clear</button>
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger mt-2">@_error</div>
+    }
+</div>
+
+@if (_loading)
+{
+    <p>Loading...</p>
+}
+else if (_result is null || _result.Items.Count == 0)
+{
+    <p>No quotes found.</p>
+}
+else
+{
+    <div style="max-width: 1100px;">
+        <table class="table table-striped">
+            <thead>
+                <tr>
+                    <th style="width:80px;">Id</th>
+                    <th>Text</th>
+                    <th style="width:220px;">Author</th>
+                    <th style="width:220px;"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var q in _result.Items)
+                {
+                    <tr>
+                        <td>@q.Id</td>
+                        <td>@q.Text</td>
+                        <td>@q.Author</td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-primary me-2" @onclick="() => StartEdit(q)">Edit</button>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(q)">Delete</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <div class="d-flex justify-content-between align-items-center">
+            <div>
+                Page @_result.Page / @_result.TotalPages (Total: @_result.TotalCount)
+            </div>
+
+            <div class="btn-group">
+                <button class="btn btn-outline-secondary" disabled="@(_result.Page <= 1)" @onclick="PrevPageAsync">Prev</button>
+                <button class="btn btn-outline-secondary" disabled="@(_result.Page >= _result.TotalPages)" @onclick="NextPageAsync">Next</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading;
+    private string _error = "";
+
+    private string _sortPick = "Id:Asc";
+    private QuoteListQuery _query = new() { PageSize = 10 };
+    private PagedResult<QuoteRowDto>? _result;
+
+    private UpsertQuoteDto _edit = new() { Text = "", Author = "" };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _error = "";
+        _loading = true;
+
+        _query.Page = 1;
+        ApplySortToQuery();
+
+        _result = await QuotesService.GetQuotesAsync(_query);
+        _loading = false;
+    }
+
+    private void ApplySortToQuery()
+    {
+        var parts = _sortPick.Split(':', 2);
+        _query.SortBy = parts[0];
+        _query.SortDir = parts.Length > 1 && parts[1] == "Asc" ? SortDirection.Asc : SortDirection.Desc;
+    }
+
+    private async Task PrevPageAsync()
+    {
+        if (_result is null || _result.Page <= 1) return;
+        _query.Page = _result.Page - 1;
+        ApplySortToQuery();
+        _loading = true;
+        _result = await QuotesService.GetQuotesAsync(_query);
+        _loading = false;
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (_result is null || _result.Page >= _result.TotalPages) return;
+        _query.Page = _result.Page + 1;
+        ApplySortToQuery();
+        _loading = true;
+        _result = await QuotesService.GetQuotesAsync(_query);
+        _loading = false;
+    }
+
+    private void StartEdit(QuoteRowDto q)
+    {
+        _error = "";
+        _edit = new UpsertQuoteDto { Id = q.Id, Text = q.Text, Author = q.Author };
+    }
+
+    private void ClearEdit()
+    {
+        _error = "";
+        _edit = new UpsertQuoteDto { Text = "", Author = "" };
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = "";
+
+        if (string.IsNullOrWhiteSpace(_edit.Text) || string.IsNullOrWhiteSpace(_edit.Author))
+        {
+            _error = "Text and Author are required.";
+            return;
+        }
+
+        try
+        {
+            if (_edit.Id is null)
+                await QuotesService.CreateAsync(_edit);
+            else
+                await QuotesService.UpdateAsync(_edit);
+
+            ClearEdit();
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task DeleteAsync(QuoteRowDto q)
+    {
+        _error = "";
+        try
+        {
+            await QuotesService.DeleteAsync(q.Id);
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

@@ -1,0 +1,261 @@
+﻿@page "/admin/users"
+@using FamousQuoteQuiz.Web.Models.Admin
+@using FamousQuoteQuiz.Web.Services.Admin
+@inject IUserAdminService UsersService
+
+<h3>User Management</h3>
+
+<div class="mb-3" style="max-width: 900px;">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-4">
+            <label class="form-label">Search</label>
+            <input class="form-control" @bind="_query.Search" @bind:event="oninput" placeholder="Username..." />
+        </div>
+
+        <div class="col-md-3">
+            <label class="form-label">Status</label>
+            <select class="form-select" @bind="_statusFilter">
+                <option value="all">All</option>
+                <option value="active">Active</option>
+                <option value="disabled">Disabled</option>
+            </select>
+        </div>
+
+        <div class="col-md-3">
+            <label class="form-label">Sort</label>
+            <select class="form-select" @bind="_sortPick">
+                <option value="CreatedAt:Desc">Newest</option>
+                <option value="CreatedAt:Asc">Oldest</option>
+                <option value="Username:Asc">Username A-Z</option>
+                <option value="Username:Desc">Username Z-A</option>
+            </select>
+        </div>
+
+        <div class="col-md-2">
+            <button class="btn btn-primary w-100" @onclick="ReloadAsync">Apply</button>
+        </div>
+    </div>
+</div>
+
+<div class="mb-3" style="max-width: 900px;">
+    <h5>@(_edit.Id is null ? "Create user" : $"Edit user #{_edit.Id}")</h5>
+    <div class="row g-2 align-items-end">
+        <div class="col-md-6">
+            <label class="form-label">Username</label>
+            <input class="form-control" @bind="_edit.Username" />
+        </div>
+        <div class="col-md-3">
+            <button class="btn btn-success w-100" @onclick="SaveUserAsync">
+                @(_edit.Id is null ? "Create" : "Save")
+            </button>
+        </div>
+        <div class="col-md-3">
+            <button class="btn btn-secondary w-100" @onclick="ClearEdit">Clear</button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger mt-2">@_error</div>
+    }
+</div>
+
+@if (_loading)
+{
+    <p>Loading...</p>
+}
+else if (_result is null || _result.Items.Count == 0)
+{
+    <p>No users found.</p>
+}
+else
+{
+    <div style="max-width: 900px;">
+        <table class="table table-striped">
+            <thead>
+                <tr>
+                    <th style="width:80px;">Id</th>
+                    <th>Username</th>
+                    <th style="width:120px;">Status</th>
+                    <th style="width:200px;">Created</th>
+                    <th style="width:280px;"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var u in _result.Items)
+                {
+                    <tr>
+                        <td>@u.Id</td>
+                        <td>@u.Username</td>
+                        <td>
+                            @if (u.IsDisabled)
+                            {
+                                <span class="badge bg-secondary">Disabled</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-success">Active</span>
+                            }
+                        </td>
+                        <td>@u.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-primary me-2" @onclick="() => StartEdit(u)">Edit</button>
+
+                            @if (u.IsDisabled)
+                            {
+                                <button class="btn btn-sm btn-outline-success me-2" @onclick="() => ToggleDisabledAsync(u, false)">Enable</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-sm btn-outline-warning me-2" @onclick="() => ToggleDisabledAsync(u, true)">Disable</button>
+                            }
+
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(u)">Delete</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <div class="d-flex justify-content-between align-items-center">
+            <div>
+                Page @_result.Page / @_result.TotalPages (Total: @_result.TotalCount)
+            </div>
+
+            <div class="btn-group">
+                <button class="btn btn-outline-secondary" disabled="@(_result.Page <= 1)" @onclick="PrevPageAsync">Prev</button>
+                <button class="btn btn-outline-secondary" disabled="@(_result.Page >= _result.TotalPages)" @onclick="NextPageAsync">Next</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading;
+    private string _error = "";
+
+    private string _statusFilter = "all";
+    private string _sortPick = "CreatedAt:Desc";
+
+    private UserListQuery _query = new() { PageSize = 10 };
+    private PagedResult<UserRowDto>? _result;
+
+    private UpsertUserDto _edit = new() { Username = "" };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _error = "";
+        _loading = true;
+
+        _query.Page = 1;
+        ApplyUiFiltersToQuery();
+
+        _result = await UsersService.GetUsersAsync(_query);
+        _loading = false;
+    }
+
+    private void ApplyUiFiltersToQuery()
+    {
+        _query.IsDisabled = _statusFilter switch
+        {
+            "active" => false,
+            "disabled" => true,
+            _ => null
+        };
+
+        var parts = _sortPick.Split(':', 2);
+        _query.SortBy = parts[0];
+        _query.SortDir = parts.Length > 1 && parts[1] == "Asc" ? SortDirection.Asc : SortDirection.Desc;
+    }
+
+    private async Task PrevPageAsync()
+    {
+        if (_result is null || _result.Page <= 1) return;
+        _query.Page = _result.Page - 1;
+        ApplyUiFiltersToQuery();
+        _loading = true;
+        _result = await UsersService.GetUsersAsync(_query);
+        _loading = false;
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (_result is null || _result.Page >= _result.TotalPages) return;
+        _query.Page = _result.Page + 1;
+        ApplyUiFiltersToQuery();
+        _loading = true;
+        _result = await UsersService.GetUsersAsync(_query);
+        _loading = false;
+    }
+
+    private void StartEdit(UserRowDto u)
+    {
+        _error = "";
+        _edit = new UpsertUserDto { Id = u.Id, Username = u.Username };
+    }
+
+    private void ClearEdit()
+    {
+        _error = "";
+        _edit = new UpsertUserDto { Username = "" };
+    }
+
+    private async Task SaveUserAsync()
+    {
+        _error = "";
+
+        if (string.IsNullOrWhiteSpace(_edit.Username))
+        {
+            _error = "Username is required.";
+            return;
+        }
+
+        try
+        {
+            if (_edit.Id is null)
+                await UsersService.CreateAsync(_edit);
+            else
+                await UsersService.UpdateAsync(_edit);
+
+            ClearEdit();
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task ToggleDisabledAsync(UserRowDto u, bool disabled)
+    {
+        _error = "";
+        try
+        {
+            await UsersService.SetDisabledAsync(u.Id, disabled);
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task DeleteAsync(UserRowDto u)
+    {
+        _error = "";
+        try
+        {
+            await UsersService.DeleteAsync(u.Id);
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

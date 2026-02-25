@@ -1,0 +1,28 @@
+﻿@page "/settings"
+@using FamousQuoteQuiz.Domain.Enums
+@inject FamousQuoteQuiz.Web.State.AppState AppState
+
+<h3>Settings</h3>
+
+<div style="max-width:520px;">
+    <p>Select quiz mode:</p>
+
+    <select class="form-select" style="max-width:260px;"
+            @onchange="OnModeChanged" value="@AppState.Mode">
+        <option value="@QuizMode.Binary">Binary (Yes/No)</option>
+        <option value="@QuizMode.MultipleChoice">Multiple choice (3 answers)</option>
+    </select>
+
+    <p style="margin-top:12px;">
+        Current mode: <b>@AppState.Mode</b>
+    </p>
+</div>
+
+@code {
+    private void OnModeChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        if (Enum.TryParse<QuizMode>(value, out var mode))
+            AppState.Mode = mode;
+    }
+}

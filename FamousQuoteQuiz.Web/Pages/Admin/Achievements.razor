@@ -1,0 +1,265 @@
+﻿@page "/admin/achievements"
+@using FamousQuoteQuiz.Domain.Enums
+@using FamousQuoteQuiz.Web.Models.Admin
+@using FamousQuoteQuiz.Web.Services.Admin
+@inject IAchievementAdminService AchService
+
+<h3>Review User Achievements</h3>
+
+@if (_users is null)
+{
+    <p>Loading...</p>
+}
+else
+{
+    <div class="mb-3" style="max-width: 1200px;">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label">User</label>
+                <select class="form-select" @bind="_userPick">
+                    <option value="all">All</option>
+                    @foreach (var u in _users)
+                    {
+                        <option value="@u.Id">@u.Username</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-md-2">
+                <label class="form-label">Mode</label>
+                <select class="form-select" @bind="_modePick">
+                    <option value="all">All</option>
+                    <option value="@QuizMode.Binary">Binary</option>
+                    <option value="@QuizMode.MultipleChoice">Multiple Choice</option>
+                </select>
+            </div>
+
+            <div class="col-md-2">
+                <label class="form-label">Result</label>
+                <select class="form-select" @bind="_resultPick">
+                    <option value="all">All</option>
+                    <option value="correct">Correct</option>
+                    <option value="wrong">Wrong</option>
+                </select>
+            </div>
+
+            <div class="col-md-2">
+                <label class="form-label">From (local)</label>
+                <input class="form-control" type="date" @bind="_fromDate" />
+            </div>
+
+            <div class="col-md-2">
+                <label class="form-label">To (local)</label>
+                <input class="form-control" type="date" @bind="_toDate" />
+            </div>
+
+            <div class="col-md-1">
+                <button class="btn btn-primary w-100" @onclick="ReloadAsync">Go</button>
+            </div>
+        </div>
+
+        <div class="row g-2 align-items-end mt-1">
+            <div class="col-md-3">
+                <label class="form-label">Sort</label>
+                <select class="form-select" @bind="_sortPick">
+                    <option value="CreatedAt:Desc">Newest</option>
+                    <option value="CreatedAt:Asc">Oldest</option>
+                    <option value="Username:Asc">Username A-Z</option>
+                    <option value="Username:Desc">Username Z-A</option>
+                </select>
+            </div>
+
+            <div class="col-md-2">
+                <label class="form-label">Page size</label>
+                <select class="form-select" @bind="_pageSize">
+                    <option value="10">10</option>
+                    <option value="20">20</option>
+                    <option value="50">50</option>
+                </select>
+            </div>
+
+            <div class="col-md-2">
+                <button class="btn btn-secondary w-100" @onclick="ClearFilters">Clear</button>
+            </div>
+        </div>
+    </div>
+
+    @if (_loading)
+    {
+        <p>Loading...</p>
+    }
+    else if (_result is null || _result.Items.Count == 0)
+    {
+        <p>No results.</p>
+    }
+    else
+    {
+        <div style="max-width: 1200px;">
+            <table class="table table-striped">
+                <thead>
+                    <tr>
+                        <th style="width:170px;">Date</th>
+                        <th style="width:140px;">User</th>
+                        <th style="width:120px;">Mode</th>
+                        <th style="width:120px;">Result</th>
+                        <th>Quote</th>
+                        <th style="width:220px;">Answer</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in _result.Items)
+                    {
+                        <tr>
+                            <td>@a.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                            <td>@a.Username</td>
+                            <td>@a.Mode</td>
+                            <td>
+                                @if (a.IsCorrect)
+                                {
+                                    <span class="badge bg-success">Correct</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-danger">Wrong</span>
+                                }
+                            </td>
+                            <td>
+                                <div style="max-width:520px;">
+                                    "@a.QuoteText"
+                                    <div class="text-muted">Correct: <b>@a.CorrectAuthor</b></div>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="text-muted" style="font-size: 13px;">
+                                    Selected: <b>@a.SelectedAnswer</b>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(a.ProposedAuthor))
+                                {
+                                    <div class="text-muted" style="font-size: 13px;">
+                                        Proposed: <b>@a.ProposedAuthor</b>
+                                    </div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    Page @_result.Page / @_result.TotalPages (Total: @_result.TotalCount)
+                </div>
+
+                <div class="btn-group">
+                    <button class="btn btn-outline-secondary" disabled="@(_result.Page <= 1)" @onclick="PrevPageAsync">Prev</button>
+                    <button class="btn btn-outline-secondary" disabled="@(_result.Page >= _result.TotalPages)" @onclick="NextPageAsync">Next</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private bool _loading;
+    private List<SimpleUserDto>? _users;
+
+    private string _userPick = "all";
+    private string _modePick = "all";
+    private string _resultPick = "all";
+    private string _sortPick = "CreatedAt:Desc";
+
+    private DateTime? _fromDate = null; 
+    private DateTime? _toDate = null;   
+
+    private int _pageSize = 10;
+
+    private AchievementListQuery _query = new();
+    private PagedResult<AchievementRowDto>? _result;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _users = await AchService.GetUsersForFilterAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+
+        _query = new AchievementListQuery
+        {
+            Page = 1,
+            PageSize = _pageSize
+        };
+
+        ApplyFiltersToQuery();
+
+        _result = await AchService.GetAchievementsAsync(_query);
+        _loading = false;
+    }
+
+    private void ApplyFiltersToQuery()
+    {
+
+        if (int.TryParse(_userPick, out var uid))
+            _query.UserId = uid;
+
+
+        if (Enum.TryParse<QuizMode>(_modePick, out var mode))
+            _query.Mode = mode;
+
+
+        _query.IsCorrect = _resultPick switch
+        {
+            "correct" => true,
+            "wrong" => false,
+            _ => null
+        };
+
+        if (_fromDate.HasValue)
+            _query.FromUtc = DateTime.SpecifyKind(_fromDate.Value.Date, DateTimeKind.Local).ToUniversalTime();
+
+        if (_toDate.HasValue)
+        {
+            var endLocal = _toDate.Value.Date.AddDays(1).AddTicks(-1);
+            _query.ToUtc = DateTime.SpecifyKind(endLocal, DateTimeKind.Local).ToUniversalTime();
+        }
+
+        var parts = _sortPick.Split(':', 2);
+        _query.SortBy = parts[0];
+        _query.SortDir = parts.Length > 1 && parts[1] == "Asc" ? SortDirection.Asc : SortDirection.Desc;
+    }
+
+    private async Task PrevPageAsync()
+    {
+        if (_result is null || _result.Page <= 1) return;
+
+        _query.Page = _result.Page - 1;
+        _loading = true;
+        _result = await AchService.GetAchievementsAsync(_query);
+        _loading = false;
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (_result is null || _result.Page >= _result.TotalPages) return;
+
+        _query.Page = _result.Page + 1;
+        _loading = true;
+        _result = await AchService.GetAchievementsAsync(_query);
+        _loading = false;
+    }
+
+    private async Task ClearFilters()
+    {
+        _userPick = "all";
+        _modePick = "all";
+        _resultPick = "all";
+        _sortPick = "CreatedAt:Desc";
+        _fromDate = null;
+        _toDate = null;
+        _pageSize = 10;
+
+        await ReloadAsync();
+    }
+}

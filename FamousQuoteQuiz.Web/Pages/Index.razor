@@ -1,0 +1,130 @@
+﻿@page "/"
+@using FamousQuoteQuiz.Domain.Enums
+@using FamousQuoteQuiz.Web.Models.Quiz
+@inject FamousQuoteQuiz.Web.Services.IQuizService QuizService
+@inject FamousQuoteQuiz.Web.State.AppState AppState
+
+<h3>Who Said It?</h3>
+
+@if (_loading)
+{
+    <p>Loading...</p>
+}
+else if (_question is null)
+{
+    <p>No question loaded.</p>
+}
+else
+{
+    <div style="max-width:520px;">
+        <div style="padding:16px;border:1px solid #ddd;border-radius:10px;">
+            <p style="font-size:18px;margin:0;">"@_question.QuoteText"</p>
+        </div>
+
+        @if (!_answered)
+        {
+            @if (_question.Mode == QuizMode.Binary)
+            {
+                <p style="margin-top:12px;font-weight:600;">@_question.ProposedAuthor?</p>
+
+                <button class="btn btn-success" style="margin-right:8px;"
+                        @onclick="() => SubmitBinaryAsync(true)">
+                    Yes
+                </button>
+                <button class="btn btn-danger" @onclick="() => SubmitBinaryAsync(false)">
+                    No
+                </button>
+            }
+            else
+            {
+                <div style="margin-top:12px;">
+                    @foreach (var opt in _question.Options)
+                    {
+                        <button class="btn btn-secondary" style="display:block;margin:8px 0;width:260px;text-align:left;"
+                                @onclick="() => SubmitMcqAsync(opt)">
+                            @opt
+                        </button>
+                    }
+                </div>
+            }
+        }
+        else
+        {
+            <p style="margin-top:12px;font-weight:600;">@_message</p>
+            <p style="margin-top:8px;">Author: <b>@_correctAuthor</b></p>
+
+            <button class="btn btn-primary" style="margin-top:8px;" @onclick="LoadNextAsync">
+                Next
+            </button>
+        }
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _answered = false;
+
+    private QuizQuestionDto? _question;
+    private string _message = "";
+    private string _correctAuthor = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadNextAsync();
+    }
+
+    private async Task LoadNextAsync()
+    {
+        _loading = true;
+        _answered = false;
+        _message = "";
+        _correctAuthor = "";
+
+        _question = await QuizService.GetNextQuestionAsync(AppState.SelectedUserId, AppState.Mode);
+
+        _loading = false;
+    }
+
+    private async Task SubmitMcqAsync(string selectedAuthor)
+    {
+        if (_question is null) return;
+
+        var result = await QuizService.SubmitAnswerAsync(new SubmitAnswerDto
+        {
+            UserId = AppState.SelectedUserId,
+            QuoteId = _question.QuoteId,
+            Mode = _question.Mode,
+            SelectedAnswer = selectedAuthor
+        });
+
+        FinishAnswer(result);
+    }
+
+    private async Task SubmitBinaryAsync(bool yes)
+    {
+        if (_question is null) return;
+
+        // We include ProposedAuthor so backend can evaluate correctness safely.
+        var selected = (yes ? "Yes" : "No") + "|" + (_question.ProposedAuthor ?? "");
+
+        var result = await QuizService.SubmitAnswerAsync(new SubmitAnswerDto
+        {
+            UserId = AppState.SelectedUserId,
+            QuoteId = _question.QuoteId,
+            Mode = _question.Mode,
+            SelectedAnswer = selected
+        });
+
+        FinishAnswer(result);
+    }
+
+    private void FinishAnswer(AnswerResultDto result)
+    {
+        _answered = true;
+        _correctAuthor = result.CorrectAuthor;
+
+        _message = result.IsCorrect
+            ? $"Correct! The right answer is: {result.CorrectAuthor}"
+            : $"Sorry, you are wrong! The right answer is: {result.CorrectAuthor}";
+    }
+}
